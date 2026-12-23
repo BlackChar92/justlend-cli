@@ -50,8 +50,8 @@ export interface JustLendAddresses {
   };
   /**
    * V2 merkle distributor — multi-token leaves claimed via
-   * multiClaim((uint256,uint256,uint256[],bytes32[])[]). Empty string when a
-   * network has not yet received the deployment.
+   * multiClaim((uint256,uint256,uint256[],bytes32[])[]). An empty address
+   * disables V2 claims in this CLI for the network.
    */
   merkleDistributorV2: string;
   /** sTRX staking related contracts */
@@ -150,7 +150,7 @@ export const JUSTLEND_ADDRESSES: Record<TronNetwork, JustLendAddresses> = {
       main: "TQoiXqruw4SqYPwHAd6QiNZ3ES4rLsejAj",
       usdd: "TYxJzmeDyxuxFbaGywjivfkft75qLeS485",
       strx: "TKQ5VVJPsoZDD7NqQ8ffhFwzeRp45XLSGt",
-      multi: "TUsyCPRyQdMsn9WnJcssBFXtzg6bUVbty6",
+      multi: "TEsWjG59U5K2ixE8CxHAfKR4M7Vhukrcs9",
     },
     merkleDistributorV2: "TRiE1tGxBitNAMUazZ6Kk7GA36hpPdzUSL",
     strx: {
@@ -353,6 +353,14 @@ export const JUSTLEND_ADDRESSES: Record<TronNetwork, JustLendAddresses> = {
         decimals: 8,
         underlyingDecimals: 18,
       },
+      jU: {
+        address: "TMz7vmyqoq4WKDiztrZpjAZPnzE9XgXaK4",
+        underlying: "TFNirp6PbqYE1ZTtWuCMUKJWLNZkoCoeFJ",
+        symbol: "jU",
+        underlyingSymbol: "U",
+        decimals: 8,
+        underlyingDecimals: 18,
+      },
     },
     moolah: {
       moolahProxy:           "TDH4dhmVQQNc1ZNudJwWzBcs2h6ahhWrpp",
@@ -398,7 +406,7 @@ export const JUSTLEND_ADDRESSES: Record<TronNetwork, JustLendAddresses> = {
       main: "TUQb328PQfbredVY3qUD9NZ6DipFxSRZ84",
       usdd: "TMoWFKhkyKUNtxm7P2pMyM7TsVkX9zB7sm",
       strx: "TZETgfTfiPdGm1HkoBktAnpWNjNx4c4did",
-      multi: "TQvh3Q94PchENyF2iM7uJH338CcWUfHxMG",
+      multi: "TMdyzCYQPCs2ymAj8FRjdrcUzyM45koBxa",
     },
     merkleDistributorV2: "TLSPGyZRYeoZsPX2V9tpGYKF85zFyUAb1u",
     strx: {

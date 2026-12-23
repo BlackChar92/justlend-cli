@@ -1,6 +1,6 @@
 {
   "verifiedAt": "2026-10-28",
-  "source": "App master f408aed2; public TronGrid constant calls; no credentials or writes",
+  "source": "App master f408aed2 and public TronGrid constant calls unless dated separately below; no credentials or writes",
   "assertions": [
     {
       "network": "mainnet",
@@ -39,10 +39,18 @@
       "evidence": "getcontract bytecode; linked sTRX/market getters where applicable"
     },
     {
+      "network": "mainnet",
+      "path": "merkleDistributors.multi",
+      "expected": "TEsWjG59U5K2ixE8CxHAfKR4M7Vhukrcs9",
+      "verifiedAt": "2026-12-23",
+      "evidence": "App mainnet multiMerkleDistributor configuration, not an on-chain claim check"
+    },
+    {
       "network": "nile",
       "path": "merkleDistributors.multi",
-      "expected": "TQvh3Q94PchENyF2iM7uJH338CcWUfHxMG",
-      "evidence": "getcontract bytecode; linked sTRX/market getters where applicable"
+      "expected": "TMdyzCYQPCs2ymAj8FRjdrcUzyM45koBxa",
+      "verifiedAt": "2026-12-23",
+      "evidence": "App test multiMerkleDistributor configuration, not an on-chain claim check"
     },
     {
       "network": "nile",

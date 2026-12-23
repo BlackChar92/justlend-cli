@@ -297,9 +297,23 @@ Branch on the **exit code** first (`0` = success, non-zero = failure), then on t
 **Retry policy:** only read-only backend calls marked idempotent are auto-retried (2 attempts with
 backoff). Signing and broadcast paths are **never** auto-retried (double-submit risk).
 
+## V1 markets and rewards
+
+On mainnet, the CLI recognizes both `jU` (8 decimals) and its underlying token `U`
+(18 decimals). This market is not in the Nile registry. The V1 multi-token reward
+addresses follow the App's mainnet and test configurations respectively. They are
+separate from the V2 airdrop distributors.
+
 ## V2 mining claims
 
-V2 mining backend APIs are mainnet-only. Nile mining commands intentionally return a guard error rather than pretending to succeed. The mainnet V2 distributor is configured, but deployment alone does not mean a reward round is claimable. `mining claim-info <periodKey>` only reports backend payload status: it does not validate the proof, published root, or on-chain claim status, and never signs or submits a transaction. Preview a round with `airdrop claim --period <periodKey> --address <owner> --dry-run` before deciding to submit it.
+V2 mining queries use the mainnet backend. The CLI has a V2 distributor address
+configured for each network, but an address does not establish that a round is
+claimable. `mining claim-info <periodKey>` and its deprecated alias `mining claim`
+only report backend payload status. Neither validates proofs, published roots or
+on-chain claim status, and neither signs or submits a transaction.
+
+Use `airdrop claim --period <periodKey> --address <owner> --dry-run` to preview
+a mainnet claim without submitting it.
 
 ## Architecture
 
