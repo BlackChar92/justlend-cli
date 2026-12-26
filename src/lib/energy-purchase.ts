@@ -3,7 +3,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { createHash, randomUUID } from 'node:crypto';
 import type { TronWeb } from 'tronweb';
-import { validateTrustedUrl } from './trusted-url.js';
+import { DEFAULT_ENERGY_PURCHASE_API_URL, validateTrustedUrl } from './trusted-url.js';
 import { validateAddress } from './tronweb.js';
 
 export const ENERGY_PURCHASE_PATHS = {
@@ -16,9 +16,9 @@ export const ENERGY_PURCHASE_PATHS = {
   order: (id: string | number) => `/v1/consumer/energy/orders/${encodeURIComponent(String(id))}`,
 } as const;
 
-export const DEFAULT_ENERGY_PURCHASE_API_URL = 'https://tegrow.ablesdxd.link';
+export { DEFAULT_ENERGY_PURCHASE_API_URL };
 
-export const ENERGY_PURCHASE_TERMINAL_STATES = ['delivered', 'partial', 'failed', 'expired', 'cancelled'] as const;
+export const ENERGY_PURCHASE_TERMINAL_STATES = ['delivered', 'partial', 'failed', 'expired', 'cancelled', 'refunded'] as const;
 
 const ORDER_TTL_MS = 5 * 60 * 1000;
 const PAYMENT_RETRY_TIMEOUT_MS = 2 * 60 * 1000;
@@ -509,12 +509,50 @@ function normalizeConfig(value: Record<string, any>): EnergyPurchaseConfig {
   } as EnergyPurchaseConfig;
 }
 
-function normalizeQuote(value: Record<string, any>): EnergyPurchaseQuote {
+function quoteAmount(value: unknown): number {
+  const amount = typeof value === 'string' && /^\d+$/.test(value) ? Number(value) : value;
+  if (typeof amount !== 'number' || !Number.isSafeInteger(amount) || amount <= 0) {
+    throw new EnergyPurchaseError('INVALID_RESPONSE', 'Invalid quote amount in SUN.');
+  }
+  return amount;
+}
+
+function normalizeQuote(value: Record<string, unknown>): EnergyPurchaseQuote {
+  if (typeof value?.can_fulfill !== 'boolean') {
+    throw new EnergyPurchaseError('INVALID_RESPONSE', 'Quote must include a boolean can_fulfill.');
+  }
+  if (!value.can_fulfill) {
+    throw new EnergyPurchaseError('POOL_INSUFFICIENT', 'The live resource pool cannot fulfill this purchase.', {
+      details: { maxSingleOrderEnergy: value.max_single_order_energy },
+    });
+  }
+  // Only native TRX transfers are supported. Never substitute a config address for a missing quote payee.
+  if (value.payment_route === 'contract') {
+    throw new EnergyPurchaseError('ORDER_TEMPORARILY_UNAVAILABLE', 'This quote requires an unsupported contract payment.');
+  }
+  if (value.payment_route !== undefined && value.payment_route !== 'transfer') {
+    throw new EnergyPurchaseError('INVALID_RESPONSE', 'Unknown energy payment route.');
+  }
+  const payee = value.pay_address === undefined ? value.payment_address : value.pay_address;
+  if (payee == null || (typeof payee === 'string' && !payee.trim())) {
+    throw new EnergyPurchaseError('ORDER_TEMPORARILY_UNAVAILABLE', 'The quote has no transfer address.');
+  }
+  const amount = quoteAmount(value.amount_sun === undefined ? value.total_sun : value.amount_sun);
+  if ((value.payment_address !== undefined && value.payment_address !== payee) ||
+      (value.total_sun !== undefined && quoteAmount(value.total_sun) !== amount)) {
+    throw new EnergyPurchaseError('INVALID_RESPONSE', 'Conflicting payment fields in energy quote.');
+  }
+  if (typeof payee !== 'string') throw new EnergyPurchaseError('INVALID_RESPONSE', 'Invalid quote payment address.');
+  try {
+    validateAddress(payee, 'quote payment_address');
+  } catch (cause) {
+    throw new EnergyPurchaseError('INVALID_RESPONSE', 'Invalid quote payment address.', { cause });
+  }
   return {
     ...value,
-    total_sun: value.total_sun ?? value.amount_sun,
-    total_trx: value.total_trx ?? value.amount_trx,
-    payment_address: value.payment_address ?? value.pay_address,
+    total_sun: amount,
+    total_trx: value.amount_trx ?? value.total_trx,
+    payment_address: payee,
   } as EnergyPurchaseQuote;
 }
 
@@ -706,10 +744,13 @@ export class EnergyPurchaseClient {
       const code = typeof envelope.code === 'string' && envelope.code.length > 0
         ? String(envelope.code).toUpperCase()
         : 'HTTP_ERROR';
+      // A named refusal is a business result, not an ambiguous gateway outage.
+      const refused = response.status === 503 &&
+        (code === 'ORDER_TEMPORARILY_UNAVAILABLE' || code === 'ACTIVATION_BUDGET_LOW');
       throw new EnergyPurchaseError(code, envelope.msg || `Energy purchase API returned HTTP ${response.status}.`, {
         status: response.status,
-        isBusinessError: response.status >= 400 && response.status < 500 && code !== 'HTTP_ERROR',
-        retryable: response.status >= 500,
+        isBusinessError: refused || (response.status >= 400 && response.status < 500 && code !== 'HTTP_ERROR'),
+        retryable: response.status >= 500 && !refused,
       });
     }
     if (envelope.code !== '0') {
@@ -747,25 +788,7 @@ export class EnergyPurchaseClient {
       body: { receivers: input.receivers, energy_per_receiver: input.energyPerReceiver },
       signal: input.signal,
     });
-    const quote = normalizeQuote(rawQuote);
-    if (!quote.payment_address && config.payment_address) quote.payment_address = config.payment_address;
-    if (
-      !Number.isSafeInteger(Number(quote?.total_sun)) || Number(quote.total_sun) <= 0 ||
-      typeof quote.payment_address !== 'string'
-    ) {
-      throw new EnergyPurchaseError('INVALID_RESPONSE', 'Energy purchase quote is missing required fields.');
-    }
-    try {
-      validateAddress(quote.payment_address, 'quote payment_address');
-    } catch (cause) {
-      throw new EnergyPurchaseError('INVALID_RESPONSE', 'Energy purchase quote contains an invalid payment address.', { cause });
-    }
-    if (quote.can_fulfill === false) {
-      throw new EnergyPurchaseError('POOL_INSUFFICIENT', 'The live resource pool cannot fulfill this purchase.', {
-        details: { maxSingleOrderEnergy: quote.max_single_order_energy },
-      });
-    }
-    return quote;
+    return normalizeQuote(rawQuote);
   }
 
   getOrder(orderId: string | number, token?: string, signal?: AbortSignal): Promise<Record<string, any>> {
@@ -1054,7 +1077,7 @@ export class EnergyPurchaseClient {
     }
     validateAddress(input.expectedPayAddress, 'expectedPayAddress');
     if (quote.payment_address !== input.expectedPayAddress) {
-      throw new EnergyPurchaseError('PAYMENT_ADDRESS_CHANGED', 'The configured payment address differs from the confirmed address.');
+      throw new EnergyPurchaseError('PAYMENT_ADDRESS_CHANGED', 'The quoted payment address differs from the confirmed address.');
     }
     if (!this.networkFingerprint) {
       throw new EnergyPurchaseError(
@@ -1200,10 +1223,12 @@ export class EnergyPurchaseClient {
       );
     }
     const txHash = payment?.tx_hash || order.tx_id || order.payment_tx_id || txId;
-    const canPoll = typeof accessToken === 'string' && accessToken.length > 0;
+    const acceptedState = batch?.state || order.state || 'pending';
+    const canPoll = typeof accessToken === 'string' && accessToken.length > 0 &&
+      !ENERGY_PURCHASE_TERMINAL_STATES.includes(acceptedState);
     if (canPoll) input.onState?.('delivering');
     const detail = canPoll ? await this.pollOrder(orderId, accessToken, input.signal) : null;
-    const state = detail?.state || batch?.state || order.state || 'pending';
+    const state = detail?.state || acceptedState;
     const reconciled = await this.resolveRiskFromHistory(risk, input.signal);
     if (state === 'failed' || state === 'expired') {
       throw new EnergyPurchaseError('DELIVERY_FAILED', 'Payment was accepted but energy delivery failed.', {

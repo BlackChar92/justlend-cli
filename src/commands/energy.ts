@@ -7,8 +7,8 @@ import { sendContractTx } from '../lib/tx.js';
 import { getTronWeb, validateAddress } from '../lib/tronweb.js';
 import { utils } from '../lib/utils.js';
 import { optionalRead, warningFields } from '../lib/optional-read.js';
+import { isProductionEnergyHost } from '../lib/trusted-url.js';
 import {
-  DEFAULT_ENERGY_PURCHASE_API_URL,
   EnergyPurchaseClient,
   EnergyPurchaseError,
 } from '../lib/energy-purchase.js';
@@ -177,10 +177,7 @@ export function registerEnergyCommands(program: Command): void {
       tronWeb: withTronWeb ? getTronWeb(network) : undefined,
       networkFingerprint: withTronWeb ? network : undefined,
     });
-    if (
-      network !== 'mainnet' &&
-      new URL(client.baseUrl).origin === new URL(DEFAULT_ENERGY_PURCHASE_API_URL).origin
-    ) {
+    if (network !== 'mainnet' && isProductionEnergyHost(new URL(client.baseUrl).hostname)) {
       throw new EnergyPurchaseError(
         'CONFIG_MISSING',
         'The official energy purchase API is mainnet-only. Set JUSTLEND_ENERGY_API_URL or --energy-api-url to a non-mainnet service.',

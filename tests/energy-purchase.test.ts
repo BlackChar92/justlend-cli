@@ -102,6 +102,7 @@ describe('energy direct-purchase client', () => {
   it('uses the official production API without an untrusted-host opt-in', () => {
     delete process.env.JUSTLEND_ALLOW_UNTRUSTED_HOSTS;
     const client = new EnergyPurchaseClient({ fetch: mock.fn() });
+    assert.equal(DEFAULT_ENERGY_PURCHASE_API_URL, 'https://energy-api.justlend.org');
     assert.equal(client.baseUrl, DEFAULT_ENERGY_PURCHASE_API_URL);
   });
 
@@ -176,14 +177,54 @@ describe('energy direct-purchase client', () => {
       (error: unknown) => error instanceof EnergyPurchaseError && error.code === 'CONFIG_MISSING',
     );
 
-    const explicitArgs = [
-      '--network', 'nile', '--energy-api-url', DEFAULT_ENERGY_PURCHASE_API_URL, '--dry-run',
-      'energy', 'purchase', 'buy', '65000', '--receiver', RECEIVER,
-    ];
-    await assert.rejects(
-      createProgram(explicitArgs).parseAsync(['node', 'justlend', ...explicitArgs]),
-      (error: unknown) => error instanceof EnergyPurchaseError && error.code === 'CONFIG_MISSING',
-    );
+    for (const host of [DEFAULT_ENERGY_PURCHASE_API_URL, 'https://tegrow.ablesdxd.link']) {
+      const explicitArgs = ['--energy-api-url', host, ...args];
+      await assert.rejects(
+        createProgram(explicitArgs).parseAsync(['node', 'justlend', ...explicitArgs]),
+        (error: unknown) => error instanceof EnergyPurchaseError && error.code === 'CONFIG_MISSING',
+      );
+    }
+  });
+
+  it('blocks unsupported quotes before constructing or signing a payment', async () => {
+    const cases = [
+      [{ can_fulfill: undefined }, 'INVALID_RESPONSE'],
+      [{ can_fulfill: 'true' }, 'INVALID_RESPONSE'],
+      [{ can_fulfill: false }, 'POOL_INSUFFICIENT'],
+      [{ payment_route: 'contract', pay_address: null }, 'ORDER_TEMPORARILY_UNAVAILABLE'],
+      [{ payment_route: 'contract' }, 'ORDER_TEMPORARILY_UNAVAILABLE'],
+      [{ payment_route: 'unknown' }, 'INVALID_RESPONSE'],
+      [{ pay_address: undefined }, 'ORDER_TEMPORARILY_UNAVAILABLE'],
+      [{ pay_address: ' ' }, 'ORDER_TEMPORARILY_UNAVAILABLE'],
+      [{ pay_address: null, payment_address: PAY_ADDRESS }, 'ORDER_TEMPORARILY_UNAVAILABLE'],
+      [{ payment_address: RECEIVER }, 'INVALID_RESPONSE'],
+      [{ total_sun: 1 }, 'INVALID_RESPONSE'],
+    ] as const;
+    for (const [overrides, code] of cases) {
+      const { tronWeb, signTransaction } = harness();
+      const fetch = mock.fn(async (url: string | URL | Request) => String(url).endsWith('/v1/config')
+        ? envelope(config())
+        : envelope({ can_fulfill: true, amount_sun: 2405000, pay_address: PAY_ADDRESS, ...overrides }));
+      const client = new EnergyPurchaseClient({ fetch, tronWeb: tronWeb as any, storage: new MemoryRiskStore() });
+      await assert.rejects(client.purchase({
+        payerAddress: PAYER, receivers: [RECEIVER], energyPerReceiver: 65000, duration: '1h',
+        expectedAmountSun: 2405000, expectedPayAddress: PAY_ADDRESS, signTransaction,
+      }), { code }, JSON.stringify(overrides));
+      assert.equal(fetch.mock.callCount(), 2);
+      assert.equal(tronWeb.transactionBuilder.sendTrx.mock.callCount(), 0);
+      assert.equal(signTransaction.mock.callCount(), 0);
+    }
+  });
+
+  it('distinguishes a named 503 refusal from a gateway failure', async () => {
+    for (const code of ['ORDER_TEMPORARILY_UNAVAILABLE', 'ACTIVATION_BUDGET_LOW', 'HTTP_ERROR']) {
+      const client = new EnergyPurchaseClient({
+        fetch: async () => new Response(JSON.stringify({ code }), { status: 503 }),
+      });
+      await assert.rejects(client.quote({
+        receivers: [RECEIVER], energyPerReceiver: 65000, duration: '1h', config: config(),
+      }), { code, isBusinessError: code !== 'HTTP_ERROR', retryable: code === 'HTTP_ERROR' });
+    }
   });
 
   it('reads public payer history with optional server pagination', async () => {
@@ -227,7 +268,7 @@ describe('energy direct-purchase client', () => {
       const url = String(input);
       if (url.endsWith('/v1/config')) return envelope(config());
       if (url.endsWith('/v1/price')) {
-        return envelope({ total_sun: 2405000, total_trx: '2.405' });
+        return envelope({ total_sun: 2405000, total_trx: '2.405', payment_address: PAY_ADDRESS, can_fulfill: true });
       }
       if (url.endsWith('/v1/consumer/energy/buy')) {
         const submittedRequest = JSON.parse(String(init?.body));
@@ -271,6 +312,31 @@ describe('energy direct-purchase client', () => {
     assert.equal('sendRawTransaction' in tronWeb.trx, false);
   });
 
+  it('stops polling at the first refunded order and keeps the refund distinct from delivery', async () => {
+    const { tronWeb, signTransaction } = harness();
+    const fetch = mock.fn(async (input: string | URL | Request) => {
+      const url = new URL(String(input));
+      switch (url.pathname) {
+        case '/v1/config': return envelope(config());
+        case '/v1/price': return envelope({ amount_sun: 2405000, pay_address: PAY_ADDRESS, can_fulfill: true });
+        case '/v1/consumer/energy/buy': return envelope({ id: '7', access_token: 'token', state: 'paid' });
+        case '/v1/consumer/energy/orders/7': return envelope({ id: '7', state: 'refunded' });
+        case '/v1/consumer/energy/orders/history': return envelope({ rows: [{ order_id: '7', payment_tx_id: TX_ID }] });
+        default: throw new Error('Unexpected request');
+      }
+    });
+    const client = new EnergyPurchaseClient({
+      fetch, tronWeb: tronWeb as any, storage: new MemoryRiskStore(),
+      sleep: async () => { throw new Error('unexpected retry after terminal state'); },
+    });
+    const result = await client.purchase({
+      payerAddress: PAYER, receivers: [RECEIVER], energyPerReceiver: 65000, duration: '1h',
+      expectedAmountSun: 2405000, expectedPayAddress: PAY_ADDRESS, signTransaction,
+    });
+    assert.equal(result.state, 'refunded');
+    assert.equal(fetch.mock.calls.filter(call => String(call.arguments[0]).endsWith('/orders/7')).length, 1);
+  });
+
   it('returns tokenless idempotent orders without polling and retains risk until history confirms them', async () => {
     const { tronWeb, signTransaction } = harness();
     const store = new MemoryRiskStore();
@@ -279,7 +345,7 @@ describe('energy direct-purchase client', () => {
     const fetchImpl = mock.fn(async (input: string | URL | Request) => {
       const url = String(input);
       if (url.endsWith('/v1/config')) return envelope(config());
-      if (url.endsWith('/v1/price')) return envelope({ total_sun: 2405000, total_trx: '2.405' });
+      if (url.endsWith('/v1/price')) return envelope({ total_sun: 2405000, total_trx: '2.405', payment_address: PAY_ADDRESS, can_fulfill: true });
       if (url.endsWith('/v1/consumer/energy/buy')) {
         return envelope({ batch: { id: '9', access_token: null, state: 'paid' }, payment: { tx_hash: TX_ID } });
       }
@@ -339,7 +405,7 @@ describe('energy direct-purchase client', () => {
         return envelope(config());
       }
       if (url.endsWith('/v1/price')) {
-        return envelope({ total_sun: 2405000, total_trx: '2.405' });
+        return envelope({ total_sun: 2405000, total_trx: '2.405', payment_address: PAY_ADDRESS, can_fulfill: true });
       }
       if (url.endsWith('/v1/consumer/energy/buy')) {
         buyCalls += 1;
@@ -572,7 +638,7 @@ describe('energy direct-purchase client', () => {
       const url = String(input);
       if (url.endsWith('/v1/config')) return envelope(config());
       if (url.endsWith('/v1/price')) {
-        return envelope({ total_sun: 2404999, total_trx: '2.404999' });
+        return envelope({ amount_sun: 2404999, amount_trx: '2.404999', pay_address: PAY_ADDRESS, can_fulfill: true });
       }
       if (url.endsWith('/v1/consumer/energy/buy')) {
         buyCalls += 1;
@@ -612,7 +678,7 @@ describe('energy direct-purchase client', () => {
     const fetchImpl = mock.fn(async (input: string | URL | Request) => {
       const url = String(input);
       if (url.endsWith('/v1/config')) return envelope(config());
-      if (url.endsWith('/v1/price')) return envelope({ total_sun: 2405000, total_trx: '2.405' });
+      if (url.endsWith('/v1/price')) return envelope({ total_sun: 2405000, total_trx: '2.405', payment_address: PAY_ADDRESS, can_fulfill: true });
       if (url.endsWith('/v1/consumer/energy/buy')) {
         now = 999999;
         return new Response(JSON.stringify({ code: 'wallet_rpc_error', msg: 'retry same transaction', data: null }), {
@@ -678,7 +744,7 @@ describe('energy direct-purchase client', () => {
     } : {});
     const store = new MemoryRiskStore();
     const client = new EnergyPurchaseClient({
-      baseUrl: 'https://energy.example',
+      baseUrl: 'https://tegrow.ablesdxd.link',
       networkFingerprint: 'mainnet-provider',
       fetch: mock.fn(async () => new Response(JSON.stringify({
         code: 'wallet_rpc_error',
@@ -702,6 +768,13 @@ describe('energy direct-purchase client', () => {
         signed_transaction: { txID: TX_ID, raw_data: {}, raw_data_hex: RAW_HEX, signature: ['aa'], visible: false },
       },
     });
+
+    const newHostFetch = mock.fn();
+    const current = new EnergyPurchaseClient({
+      fetch: newHostFetch, storage: store, tronWeb: tronWeb as any, networkFingerprint: 'mainnet-provider',
+    });
+    assert.equal((await current.reconcilePaymentRisks(PAYER)).length, 1);
+    assert.equal(newHostFetch.mock.callCount(), 0);
 
     assert.deepEqual(
       (await client.reconcilePaymentRisks(PAYER)).map(risk => ({
@@ -730,7 +803,7 @@ describe('energy direct-purchase client', () => {
     const fetchImpl = mock.fn(async (input: string | URL | Request) => {
       const url = String(input);
       if (url.endsWith('/v1/config')) return envelope(config());
-      if (url.endsWith('/v1/price')) return envelope({ total_sun: 2405000, total_trx: '2.405' });
+      if (url.endsWith('/v1/price')) return envelope({ total_sun: 2405000, total_trx: '2.405', payment_address: PAY_ADDRESS, can_fulfill: true });
       throw new Error(`unexpected ${url}`);
     });
     const client = new EnergyPurchaseClient({

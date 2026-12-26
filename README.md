@@ -127,9 +127,15 @@ rewards       V1 mining + V2 airdrop claimable summary
 ### Energy direct purchase
 
 The purchase API is separately deployed. The CLI uses the same official production endpoint as the
-app release by default: `https://tegrow.ablesdxd.link`. Limits, durations, prices, payment address,
+app release by default: `https://energy-api.justlend.org`. Limits, durations, prices, payment address,
 and pool capacity remain live backend data; no economic values are hard-coded. A custom/test endpoint
 requires an explicit URL and the standard untrusted-host opt-in.
+
+Use only a live quote with `can_fulfill: true` and a valid transfer address. Contract payments
+are not supported. Confirm both the amount and payee before signing. A `refunded` order is
+terminal, not delivered. Recovery stays bound to the original API URL and provider: for
+payments started before the endpoint change, explicitly select the original mainnet URL
+with `--energy-api-url`. Signed requests never migrate to another host.
 
 ```bash
 export JUSTLEND_ENERGY_API_URL="https://energy-api.example" # optional override
