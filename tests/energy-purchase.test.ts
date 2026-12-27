@@ -227,6 +227,46 @@ describe('energy direct-purchase client', () => {
     }
   });
 
+  for (const [status, code, lostResponse] of [
+    [400, 'TX_EXPIRED', false],
+    [409, 'DUPLICATE_ORDER', false],
+    [503, 'ORDER_TEMPORARILY_UNAVAILABLE', false],
+    [503, 'ACTIVATION_BUDGET_LOW', false],
+    [400, 'TX_EXPIRED', true],
+    [503, 'ORDER_TEMPORARILY_UNAVAILABLE', true],
+  ] as const) {
+    it(`handles /buy ${code} on ${lostResponse ? 'retry after no response' : 'first submission'}`, async () => {
+      const { tronWeb, signTransaction } = harness();
+      const storage = new MemoryRiskStore();
+      let attempts = 0;
+      let matched = false;
+      const client = new EnergyPurchaseClient({
+        tronWeb: tronWeb as any, storage, now: () => 1,
+        sleep: async () => { assert.equal(attempts, 1); },
+        fetch: async input => {
+          const path = new URL(String(input)).pathname;
+          if (path.endsWith('/config')) return envelope(config());
+          if (path.endsWith('/price')) return envelope({ amount_sun: 2405000, pay_address: PAY_ADDRESS, can_fulfill: true });
+          if (path.endsWith('/history')) return envelope({ rows: matched ? [{ payment_tx_id: TX_ID }] : [] });
+          if (++attempts === 1 && lostResponse) throw new Error('no response');
+          return new Response(JSON.stringify({ code }), { status });
+        },
+      });
+      await assert.rejects(client.purchase({
+        payerAddress: PAYER, receivers: [RECEIVER], energyPerReceiver: 65000, duration: '1h',
+        expectedAmountSun: 2405000, expectedPayAddress: PAY_ADDRESS, signTransaction,
+      }), { code });
+      assert.equal(attempts, lostResponse ? 2 : 1);
+      assert.equal(storage.risks.length, lostResponse ? 1 : 0);
+      if (lostResponse) {
+        assert.equal((await client.reconcilePaymentRisks(PAYER)).length, 1);
+        matched = true;
+        assert.deepEqual(await client.reconcilePaymentRisks(PAYER), []);
+      }
+      assert.equal(signTransaction.mock.callCount(), 1);
+    });
+  }
+
   it('reads public payer history with optional server pagination', async () => {
     const calls: string[] = [];
     const client = new EnergyPurchaseClient({

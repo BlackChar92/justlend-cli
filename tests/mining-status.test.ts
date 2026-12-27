@@ -2,6 +2,8 @@ import { afterEach, describe, it, mock } from 'node:test';
 import assert from 'node:assert/strict';
 import { Command } from 'commander';
 import { registerMiningCommands } from '../src/commands/mining.js';
+import { createProgram } from '../src/index.js';
+import { getTronWeb } from '../src/lib/tronweb.js';
 
 const OWNER = 'T9yD14Nj9j7xAB4dbGeiX9h8unkKHxuWwb';
 
@@ -31,10 +33,27 @@ describe('mining claim informational status', () => {
       assert.equal(result.claimability, 'not_checked');
       assert.equal(result.transactionSubmitted, false);
       assert.equal(result.proofLen, proof.length);
-      assert.match(result.nextStep, /airdrop claim/);
+      assert.match(result.nextStep, /airdrop claim .*--address <owner> .*--dry-run-owner <owner>/);
       assert.equal(h.fetch.mock.callCount(), 1, 'only the backend read is performed');
     });
   }
+
+  it('previews a multi-token round for the specified owner using the actual TronWeb encoder', async () => {
+    const owner = 'TJRabPrwbZy45sbavfcjinPJC18kjpRTv8';
+    const proof = 'ab'.repeat(32);
+    const h = harness({ round: { merkleIndex: 2, index: 3, amount: ['1', '2'], proof: ['0x' + proof] } });
+    const node = mock.method(getTronWeb('mainnet').fullNode, 'request', async () => ({ result: { result: true } }));
+    const args = ['--json', '--network', 'mainnet', 'airdrop', 'claim', '--period', 'round',
+      '--address', owner, '--dry-run', '--dry-run-owner', owner];
+    await createProgram(args).parseAsync(args, { from: 'user' });
+    assert.equal(h.result().status, 'success', h.result().revertReason);
+    assert.equal(h.result().from, owner);
+    assert.equal(node.mock.callCount(), 1);
+    const [path, body] = node.mock.calls[0].arguments;
+    assert.equal(path, 'wallet/triggerconstantcontract');
+    assert.equal(body.function_selector, 'multiClaim((uint256,uint256,uint256[],bytes32[])[])');
+    assert.ok(body.parameter.endsWith(proof));
+  });
 
   it('reports a backend-claimed round without sending a transaction', async () => {
     const h = harness({ round: { claimed: true } });

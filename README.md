@@ -318,8 +318,8 @@ claimable. `mining claim-info <periodKey>` and its deprecated alias `mining clai
 only report backend payload status. Neither validates proofs, published roots or
 on-chain claim status, and neither signs or submits a transaction.
 
-Use `airdrop claim --period <periodKey> --address <owner> --dry-run` to preview
-a mainnet claim without submitting it.
+Use `airdrop claim --period <periodKey> --address <owner> --dry-run --dry-run-owner <owner>`
+to preview a mainnet claim. Use the same address for the period lookup and simulation.
 
 ## Architecture
 

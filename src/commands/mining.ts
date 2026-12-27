@@ -70,7 +70,7 @@ export function registerMiningCommands(program: Command): void {
           deprecatedAlias: commandName === 'claim',
           ...(commandName === 'claim' ? { migration: 'Use mining claim-info; this alias remains read-only.' } : {}),
           transactionSubmitted: false,
-          nextStep: entry.claimed ? 'No transaction is required based on the backend status.' : 'Preview with airdrop claim --period <periodKey> --address <owner> --dry-run before submitting a transaction.',
+          nextStep: entry.claimed ? 'No transaction is required based on the backend status.' : 'Preview with airdrop claim --period <periodKey> --address <owner> --dry-run --dry-run-owner <owner> before submitting a transaction.',
           periodKey,
           merkleIndex: entry.merkleIndex,
           index: entry.index,
