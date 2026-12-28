@@ -49,7 +49,7 @@ export function validateTrustedUrl(input: string, kind: TrustedUrlKind, options:
 
   const allowInsecure = options.allowInsecure || allowInsecureHostsFromEnv();
   const allowUntrusted = options.allowUntrusted || allowUntrustedHostsFromEnv();
-  const isLocal = url.hostname === 'localhost' || url.hostname === '127.0.0.1' || url.hostname === '::1';
+  const isLocal = url.hostname === 'localhost' || url.hostname === '127.0.0.1' || url.hostname === '::1' || url.hostname === '[::1]';
 
   if (url.protocol !== 'https:' && !(allowInsecure && isLocal)) {
     throw new Error(`${kind} must use https. Local http endpoints require JUSTLEND_ALLOW_INSECURE_HOSTS=1.`);

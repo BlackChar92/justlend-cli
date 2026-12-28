@@ -272,6 +272,58 @@ describe('energy direct-purchase client', () => {
     });
   }
 
+  it('derives total_trx strictly from authoritative total_sun even if backend amount_trx disagrees', async () => {
+    const client = new EnergyPurchaseClient({
+      fetch: async input => String(input).endsWith('/config')
+        ? envelope(config())
+        : envelope({ amount_sun: 120000000, amount_trx: '1.2', pay_address: PAY_ADDRESS, can_fulfill: true }),
+    });
+    const quote = await client.quote({ receivers: [RECEIVER], energyPerReceiver: 65000, duration: '1h' });
+    assert.equal(quote.total_sun, 120000000);
+    assert.equal(quote.total_trx, '120');
+  });
+
+  it('accepts IPv6 loopback [::1] when insecure local hosts are explicitly allowed', () => {
+    process.env.JUSTLEND_ALLOW_UNTRUSTED_HOSTS = '1';
+    process.env.JUSTLEND_ALLOW_INSECURE_HOSTS = '1';
+    const client = new EnergyPurchaseClient({ baseUrl: 'http://[::1]:8787', fetch: mock.fn() });
+    assert.equal(client.baseUrl, 'http://[::1]:8787');
+  });
+
+  it('clears an unbroadcast expired risk only when solidified block time exceeds txExpiration + safety margin', async () => {
+    const { tronWeb } = harness();
+    let solidifiedTs = 1000 + 60_000;
+    (tronWeb.trx as any).getConfirmedCurrentBlock = mock.fn(async () => ({
+      block_header: { raw_data: { timestamp: solidifiedTs } },
+    }));
+    const storage = new MemoryRiskStore();
+    storage.save({
+      payerAddress: PAYER,
+      signedTxId: TX_ID,
+      createdAt: 1,
+      expiresAt: 1000,
+      txExpiration: 1000,
+      paymentConfirmed: false,
+      networkFingerprint: 'api=https://energy-api.justlend.org;provider=mainnet-provider',
+      signedRequest: {
+        receivers: [RECEIVER],
+        energy_per_receiver: 65000,
+        duration: '1h',
+        payer_address: PAYER,
+        signed_transaction: { txID: TX_ID, raw_data: { expiration: 1000 }, raw_data_hex: 'aa', signature: ['bb'], visible: true },
+      },
+    });
+    const client = new EnergyPurchaseClient({
+      tronWeb: tronWeb as any,
+      storage,
+      networkFingerprint: 'mainnet-provider',
+      fetch: async () => { throw new Error('backend unreachable'); },
+    });
+    assert.equal((await client.reconcilePaymentRisks(PAYER)).length, 1);
+    solidifiedTs = 1000 + 60_001;
+    assert.deepEqual(await client.reconcilePaymentRisks(PAYER), []);
+  });
+
   it('reads public payer history with optional server pagination', async () => {
     const calls: string[] = [];
     const client = new EnergyPurchaseClient({
