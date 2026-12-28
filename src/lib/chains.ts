@@ -793,7 +793,14 @@ export function getMoolahApiHost(network: string = DEFAULT_NETWORK): string {
       `Use the on-chain reads in moolah-query.ts for other networks.`,
     );
   }
-  if (process.env.JUSTLEND_MOOLAH_API_HOST) return validateTrustedUrl(process.env.JUSTLEND_MOOLAH_API_HOST, 'moolahApiHost');
+  if (process.env.JUSTLEND_MOOLAH_API_HOST) {
+    const resolved = validateTrustedUrl(process.env.JUSTLEND_MOOLAH_API_HOST, 'moolahApiHost');
+    const hostname = new URL(resolved).hostname;
+    if (hostname === 'nileapi.justlend.org') {
+      throw new Error(`Refusing Nile API host "${hostname}" on ${network}.`);
+    }
+    return resolved;
+  }
   return validateTrustedUrl(MOOLAH_API_HOSTS.mainnet, 'moolahApiHost');
 }
 

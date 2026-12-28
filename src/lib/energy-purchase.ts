@@ -40,7 +40,7 @@ export class EnergyPurchaseError extends Error {
   readonly isBusinessError: boolean;
   readonly retryable: boolean;
   readonly details?: unknown;
-  paymentRisk?: EnergyPaymentRisk;
+  paymentRisk?: PublicEnergyPaymentRisk;
 
   constructor(code: string, message?: string, options: {
     status?: number;
@@ -110,6 +110,41 @@ export interface EnergyPaymentRisk {
   networkFingerprint?: string;
   signedRequest?: SignedEnergyPurchaseRequest;
   recoveredOrder?: Record<string, unknown>;
+}
+
+export interface PublicEnergyPaymentRisk {
+  payerAddress: string;
+  signedTxId: string;
+  createdAt: number;
+  expiresAt: number;
+  paymentConfirmed: boolean;
+  chainStatus: EnergyPaymentChainStatus;
+  chainExecution: EnergyPaymentChainExecution;
+  networkFingerprint?: string;
+  replayAvailable: boolean;
+  recoveredOrderId?: unknown;
+  recoveredState?: unknown;
+}
+
+export function publicPaymentRisk(risk: EnergyPaymentRisk | PublicEnergyPaymentRisk): PublicEnergyPaymentRisk {
+  const anyRisk = risk as any;
+  const recovered = anyRisk.recoveredOrder && typeof anyRisk.recoveredOrder === 'object' ? anyRisk.recoveredOrder : undefined;
+  const batch = recovered?.batch && typeof recovered.batch === 'object' ? recovered.batch : undefined;
+  const recoveredOrderId = batch?.id ?? recovered?.id ?? anyRisk.recoveredOrderId;
+  const recoveredState = batch?.state ?? recovered?.state ?? anyRisk.recoveredState;
+  return {
+    ...(recoveredOrderId !== undefined ? { recoveredOrderId } : {}),
+    ...(recoveredState !== undefined ? { recoveredState } : {}),
+    payerAddress: risk.payerAddress,
+    signedTxId: risk.signedTxId,
+    createdAt: risk.createdAt,
+    expiresAt: risk.expiresAt,
+    paymentConfirmed: risk.paymentConfirmed === true,
+    chainStatus: risk.chainStatus || 'unknown',
+    chainExecution: risk.chainExecution || 'unknown',
+    networkFingerprint: risk.networkFingerprint,
+    replayAvailable: anyRisk.signedRequest ? true : anyRisk.replayAvailable === true,
+  };
 }
 
 export interface StorageLike {
@@ -559,10 +594,12 @@ function normalizeQuote(value: Record<string, unknown>): EnergyPurchaseQuote {
   } catch (cause) {
     throw new EnergyPurchaseError('INVALID_RESPONSE', 'Invalid quote payment address.', { cause });
   }
+  const totalTrx = sunToTrxString(amount);
   return {
     ...value,
+    ...(value.amount_trx !== undefined ? { amount_trx: totalTrx } : {}),
     total_sun: amount,
-    total_trx: sunToTrxString(amount),
+    total_trx: totalTrx,
     payment_address: payee,
   } as EnergyPurchaseQuote;
 }
@@ -578,6 +615,10 @@ function requestForProductionApi(request: SignedEnergyPurchaseRequest): SignedEn
 
 function normalizeHex(value: unknown): string {
   return typeof value === 'string' ? value.replace(/^0x/i, '').toLowerCase() : '';
+}
+
+function isEmptyPlainObject(value: unknown): boolean {
+  return value !== null && typeof value === 'object' && !Array.isArray(value) && Object.keys(value as Record<string, unknown>).length === 0;
 }
 
 interface EnergyTransactionLookup {
@@ -876,6 +917,8 @@ export class EnergyPurchaseClient {
         const info = await trx.getUnconfirmedTransactionInfo(txId);
         if (hasTransactionInfo(info, txId)) {
           included = { status: 'included', execution: transactionExecution(info) };
+        } else if (!isEmptyPlainObject(info)) {
+          unavailable = true;
         }
       } catch (error) {
         if (!isTransactionNotFound(error)) unavailable = true;
@@ -890,7 +933,8 @@ export class EnergyPurchaseClient {
         if (hasTransactionInfo(info, txId)) {
           return { status: 'solidified', execution: transactionExecution(info), solidifiedChecked: true };
         }
-        solidifiedChecked = true;
+        if (isEmptyPlainObject(info)) solidifiedChecked = true;
+        else unavailable = true;
       } catch (error) {
         if (isTransactionNotFound(error)) solidifiedChecked = true;
         else unavailable = true;
@@ -906,6 +950,9 @@ export class EnergyPurchaseClient {
         if (normalizeHex(transaction?.txID) === normalizeHex(txId)) {
           const execution = transactionExecution(transaction);
           return { status: execution === 'unknown' ? 'observed' : 'included', execution, solidifiedChecked };
+        }
+        if (transaction != null && !isEmptyPlainObject(transaction)) {
+          unavailable = true;
         }
       } catch (error) {
         if (!isTransactionNotFound(error)) unavailable = true;
@@ -939,7 +986,8 @@ export class EnergyPurchaseClient {
     risk: EnergyPaymentRisk,
     lookup: EnergyTransactionLookup,
   ): Promise<boolean> {
-    if (risk.paymentConfirmed || lookup.status !== 'not_found' || !lookup.solidifiedChecked) return false;
+    if (risk.paymentConfirmed || (risk.chainStatus && risk.chainStatus !== 'unknown')) return false;
+    if (lookup.status !== 'not_found' || !lookup.solidifiedChecked) return false;
     const rawExp = risk.txExpiration ?? Number(risk.signedRequest?.signed_transaction?.raw_data?.expiration);
     if (!Number.isSafeInteger(rawExp) || rawExp <= 0) return false;
     const solidifiedTs = await this.lookupSolidifiedBlockTimestamp();
@@ -1112,7 +1160,7 @@ export class EnergyPurchaseClient {
               ? 'A previous payment was recovered or solidified. Record its order result and resolve the marker before attempting another payment.'
               : 'A previous payment has an unknown result. Reconcile the exact signed request before attempting another payment.',
         ),
-        { paymentRisk: existing[0] || existedBeforeReconciliation[0] },
+        { paymentRisk: publicPaymentRisk(existing[0] || existedBeforeReconciliation[0]) },
       );
     }
 
@@ -1212,11 +1260,11 @@ export class EnergyPurchaseClient {
           if (typed.code === 'TX_ALREADY_CLAIMED') {
             risk.paymentConfirmed = true;
             this.storage.save(risk);
-            typed.paymentRisk = risk;
+            typed.paymentRisk = publicPaymentRisk(risk);
           } else if (firstAttempt && isPreBroadcastRejection(typed)) {
             this.storage.remove(input.payerAddress, txId);
           } else {
-            typed.paymentRisk = risk;
+            typed.paymentRisk = publicPaymentRisk(risk);
           }
           throw typed;
         }
@@ -1239,7 +1287,7 @@ export class EnergyPurchaseClient {
                   'FullNode reports a failed execution, but the block is not solidified. Do not sign another payment yet.',
                   { cause: typed, details: { txId, chainStatus: lookup.status, chainExecution: lookup.execution } },
                 ),
-                { paymentRisk: risk },
+                { paymentRisk: publicPaymentRisk(risk) },
               );
             }
             return {
@@ -1260,7 +1308,7 @@ export class EnergyPurchaseClient {
               'Payment result is unknown. Do not create another signed payment until this risk is reconciled.',
               { cause: typed },
             ),
-            { paymentRisk: risk },
+            { paymentRisk: publicPaymentRisk(risk) },
           );
         }
         await this.sleep(this.paymentRetryIntervalMs);
@@ -1277,7 +1325,7 @@ export class EnergyPurchaseClient {
     if (!((typeof orderId === 'string' && orderId.trim()) || Number.isSafeInteger(orderId))) {
       throw Object.assign(
         new EnergyPurchaseError('INVALID_RESPONSE', 'Energy purchase response is missing an order id.'),
-        { paymentRisk: risk },
+        { paymentRisk: publicPaymentRisk(risk) },
       );
     }
     const txHash = payment?.tx_hash || order.tx_id || order.payment_tx_id || txId;

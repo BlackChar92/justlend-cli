@@ -11,6 +11,7 @@ import { isProductionEnergyHost } from '../lib/trusted-url.js';
 import {
   EnergyPurchaseClient,
   EnergyPurchaseError,
+  publicPaymentRisk,
 } from '../lib/energy-purchase.js';
 import { initSigner, resolveSignerTimeout, shutdownSigner } from '../lib/signer.js';
 import { confirmProceed, outputAction, outputInfo, outputList } from '../lib/output.js';
@@ -253,27 +254,7 @@ export function registerEnergyCommands(program: Command): void {
     .action(async function (this: Command, address: string) {
       const opts = this.optsWithGlobals();
       const risks = await makePurchaseClient(this, true).reconcilePaymentRisks(address);
-      const publicRisks = risks.map(risk => ({
-        ...(risk.recoveredOrder && typeof risk.recoveredOrder === 'object'
-          ? (() => {
-              const recovered = risk.recoveredOrder as Record<string, any>;
-              const batch = recovered.batch && typeof recovered.batch === 'object' ? recovered.batch : undefined;
-              return {
-                recoveredOrderId: batch?.id ?? recovered.id,
-                recoveredState: batch?.state ?? recovered.state,
-              };
-            })()
-          : {}),
-        payerAddress: risk.payerAddress,
-        signedTxId: risk.signedTxId,
-        createdAt: risk.createdAt,
-        expiresAt: risk.expiresAt,
-        paymentConfirmed: risk.paymentConfirmed,
-        chainStatus: risk.chainStatus || 'unknown',
-        chainExecution: risk.chainExecution || 'unknown',
-        networkFingerprint: risk.networkFingerprint,
-        replayAvailable: Boolean(risk.signedRequest),
-      }));
+      const publicRisks: Record<string, unknown>[] = risks.map(risk => ({ ...publicPaymentRisk(risk) }));
       outputList(publicRisks, 'Energy Payment Risks', Boolean(opts.json), {
         address,
         blocked: risks.length > 0,

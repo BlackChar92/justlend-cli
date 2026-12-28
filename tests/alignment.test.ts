@@ -21,6 +21,8 @@ it('blocks cross-network built-in API overrides and Nile Moolah host overrides',
   assert.throws(() => getApiHost('nile'), /Refusing mainnet API host/);
   process.env.JUSTLEND_API_HOST = 'https://nileapi.justlend.org';
   assert.throws(() => getApiHost('mainnet'), /Refusing Nile API host/);
+  process.env.JUSTLEND_MOOLAH_API_HOST = 'https://nileapi.justlend.org';
+  assert.throws(() => getMoolahApiHost('mainnet'), /Refusing Nile API host/);
 });
 const fixture = JSON.parse(readFileSync(new URL('./fixtures/deployments.verified.json', import.meta.url), 'utf8'));
 for (const item of fixture.assertions) it(`${item.network} ${item.path} matches independently verified source`, () => {

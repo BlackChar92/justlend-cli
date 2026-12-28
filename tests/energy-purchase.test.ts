@@ -259,6 +259,11 @@ describe('energy direct-purchase client', () => {
         assert.ok(err instanceof EnergyPurchaseError);
         assert.equal(err.code, code);
         assert.equal(Boolean(err.paymentRisk), lostResponse);
+        if (lostResponse) {
+          assert.equal(err.paymentRisk?.signedTxId, TX_ID);
+          assert.equal(err.paymentRisk?.replayAvailable, true);
+          assert.equal((err.paymentRisk as any).signedRequest, undefined);
+        }
         return true;
       });
       assert.equal(attempts, lostResponse ? 2 : 1);
@@ -281,6 +286,7 @@ describe('energy direct-purchase client', () => {
     const quote = await client.quote({ receivers: [RECEIVER], energyPerReceiver: 65000, duration: '1h' });
     assert.equal(quote.total_sun, 120000000);
     assert.equal(quote.total_trx, '120');
+    assert.equal(quote.amount_trx, '120');
   });
 
   it('accepts IPv6 loopback [::1] when insecure local hosts are explicitly allowed', () => {
@@ -321,6 +327,11 @@ describe('energy direct-purchase client', () => {
     });
     assert.equal((await client.reconcilePaymentRisks(PAYER)).length, 1);
     solidifiedTs = 1000 + 60_001;
+    // Malformed non-empty SolidityNode response must NOT unlock
+    let malformed = true;
+    tronWeb.trx.getTransactionInfo = mock.fn(async () => malformed ? { Error: 'rate limit' } : {});
+    assert.equal((await client.reconcilePaymentRisks(PAYER)).length, 1);
+    malformed = false;
     assert.deepEqual(await client.reconcilePaymentRisks(PAYER), []);
   });
 
