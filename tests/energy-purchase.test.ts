@@ -255,7 +255,12 @@ describe('energy direct-purchase client', () => {
       await assert.rejects(client.purchase({
         payerAddress: PAYER, receivers: [RECEIVER], energyPerReceiver: 65000, duration: '1h',
         expectedAmountSun: 2405000, expectedPayAddress: PAY_ADDRESS, signTransaction,
-      }), { code });
+      }), (err: unknown) => {
+        assert.ok(err instanceof EnergyPurchaseError);
+        assert.equal(err.code, code);
+        assert.equal(Boolean(err.paymentRisk), lostResponse);
+        return true;
+      });
       assert.equal(attempts, lostResponse ? 2 : 1);
       assert.equal(storage.risks.length, lostResponse ? 1 : 0);
       if (lostResponse) {

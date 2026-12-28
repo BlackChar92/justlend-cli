@@ -752,11 +752,22 @@ const JUSTLEND_API_HOSTS: Record<string, string> = {
 
 export function getApiHost(network: string = DEFAULT_NETWORK): string {
   getNetworkConfig(network); // Validate even when an endpoint override is configured.
-  if (process.env.JUSTLEND_API_HOST) return validateTrustedUrl(process.env.JUSTLEND_API_HOST, 'apiHost');
   const n = network.toLowerCase();
-  if (n === "mainnet" || n === "tron" || n === "trx") return validateTrustedUrl(JUSTLEND_API_HOSTS.mainnet, 'apiHost');
-  if (n === "nile" || n === "testnet") return validateTrustedUrl(JUSTLEND_API_HOSTS.nile, 'apiHost');
-  throw new Error(`Unsupported network: ${network}`);
+  const isMainnet = n === "mainnet" || n === "tron" || n === "trx";
+  const isNile = n === "nile" || n === "testnet";
+  if (!isMainnet && !isNile) throw new Error(`Unsupported network: ${network}`);
+  if (process.env.JUSTLEND_API_HOST) {
+    const resolved = validateTrustedUrl(process.env.JUSTLEND_API_HOST, 'apiHost');
+    const hostname = new URL(resolved).hostname;
+    if (isNile && (hostname === 'labc.ablesdxd.link' || hostname === 'zenvora.ablesdxd.link')) {
+      throw new Error(`Refusing mainnet API host "${hostname}" on ${network}.`);
+    }
+    if (isMainnet && hostname === 'nileapi.justlend.org') {
+      throw new Error(`Refusing Nile API host "${hostname}" on ${network}.`);
+    }
+    return resolved;
+  }
+  return validateTrustedUrl(isMainnet ? JUSTLEND_API_HOSTS.mainnet : JUSTLEND_API_HOSTS.nile, 'apiHost');
 }
 
 // ── Moolah V2 helpers ─────────────────────────────────────────────────────────
@@ -775,13 +786,15 @@ const MOOLAH_API_HOSTS: Record<string, string> = {
 
 export function getMoolahApiHost(network: string = DEFAULT_NETWORK): string {
   getNetworkConfig(network);
-  if (process.env.JUSTLEND_MOOLAH_API_HOST) return validateTrustedUrl(process.env.JUSTLEND_MOOLAH_API_HOST, 'moolahApiHost');
   const n = network.toLowerCase();
-  if (n === "mainnet" || n === "tron" || n === "trx") return validateTrustedUrl(MOOLAH_API_HOSTS.mainnet, 'moolahApiHost');
-  throw new Error(
-    `Moolah V2 REST backend is only available on mainnet (got "${network}"). ` +
-    `Use the on-chain reads in moolah-query.ts for other networks.`,
-  );
+  if (n !== "mainnet" && n !== "tron" && n !== "trx") {
+    throw new Error(
+      `Moolah V2 REST backend is only available on mainnet (got "${network}"). ` +
+      `Use the on-chain reads in moolah-query.ts for other networks.`,
+    );
+  }
+  if (process.env.JUSTLEND_MOOLAH_API_HOST) return validateTrustedUrl(process.env.JUSTLEND_MOOLAH_API_HOST, 'moolahApiHost');
+  return validateTrustedUrl(MOOLAH_API_HOSTS.mainnet, 'moolahApiHost');
 }
 
 /**

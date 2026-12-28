@@ -1166,6 +1166,8 @@ export class EnergyPurchaseClient {
             typed.paymentRisk = risk;
           } else if (firstAttempt && isPreBroadcastRejection(typed)) {
             this.storage.remove(input.payerAddress, txId);
+          } else {
+            typed.paymentRisk = risk;
           }
           throw typed;
         }

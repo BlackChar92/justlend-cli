@@ -14,6 +14,14 @@ for (const network of ['', 'unknown', 'mainnett', 'eth']) {
     assert.throws(() => getMoolahApiHost(network), /Unsupported network/);
   });
 }
+it('blocks cross-network built-in API overrides and Nile Moolah host overrides', () => {
+  process.env.JUSTLEND_MOOLAH_API_HOST = 'https://zenvora.ablesdxd.link';
+  assert.throws(() => getMoolahApiHost('nile'), /only available on mainnet/i);
+  process.env.JUSTLEND_API_HOST = 'https://labc.ablesdxd.link';
+  assert.throws(() => getApiHost('nile'), /Refusing mainnet API host/);
+  process.env.JUSTLEND_API_HOST = 'https://nileapi.justlend.org';
+  assert.throws(() => getApiHost('mainnet'), /Refusing Nile API host/);
+});
 const fixture = JSON.parse(readFileSync(new URL('./fixtures/deployments.verified.json', import.meta.url), 'utf8'));
 for (const item of fixture.assertions) it(`${item.network} ${item.path} matches independently verified source`, () => {
   assert.deepEqual(item.path.split('.').reduce((row: any, key: string) => row[key], getJustLendAddresses(item.network)), item.expected);
