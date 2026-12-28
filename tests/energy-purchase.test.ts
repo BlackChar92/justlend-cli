@@ -327,15 +327,18 @@ describe('energy direct-purchase client', () => {
     });
     assert.equal((await client.reconcilePaymentRisks(PAYER)).length, 1);
     solidifiedTs = 1000 + 60_001;
-    // Malformed non-empty SolidityNode response must NOT unlock
-    let mode: 'malformed' | 'toctou' | 'absent' = 'malformed';
+    // Malformed non-empty SolidityNode response or non-string id with REVERT must NOT unlock
+    let mode: 'malformed' | 'badid' | 'toctou' | 'absent' = 'malformed';
     let callCount = 0;
     tronWeb.trx.getTransactionInfo = mock.fn(async () => {
       callCount += 1;
       if (mode === 'malformed') return { Error: 'rate limit' };
-      if (mode === 'toctou') return callCount === 2 ? {} : { id: TX_ID, blockNumber: 100, receipt: { result: 'SUCCESS' } };
+      if (mode === 'badid') return { id: 123, receipt: { result: 'REVERT' } };
+      if (mode === 'toctou') return callCount === 3 ? {} : { id: TX_ID, blockNumber: 100, receipt: { result: 'SUCCESS' } };
       return {};
     });
+    assert.equal((await client.reconcilePaymentRisks(PAYER)).length, 1);
+    mode = 'badid';
     assert.equal((await client.reconcilePaymentRisks(PAYER)).length, 1);
     // TOCTOU: tx appears on second lookup after solidified timestamp check -> keep locked & confirm
     mode = 'toctou';
@@ -392,6 +395,34 @@ describe('energy direct-purchase client', () => {
     });
     assert.equal(buyCalls, 1);
     assert.equal(storage.risks.length, 1);
+  });
+
+  it('drops nested objects from publicPaymentRisk recoveredOrderId and recoveredState', async () => {
+    const { tronWeb, signTransaction } = harness();
+    const client = new EnergyPurchaseClient({
+      tronWeb: tronWeb as any,
+      storage: new MemoryRiskStore(),
+      networkFingerprint: 'mainnet-provider',
+      fetch: async input => {
+        const url = String(input);
+        if (url.endsWith('/config')) return envelope(config());
+        if (url.endsWith('/price')) return envelope({ amount_sun: 2405000, pay_address: PAY_ADDRESS, can_fulfill: true });
+        if (url.endsWith('/buy')) return envelope({ id: { access_token: 'secret' }, state: { leak: 'nope' } });
+        return envelope({ rows: [], total: 0 });
+      },
+    });
+    await assert.rejects(client.purchase({
+      payerAddress: PAYER, receivers: [RECEIVER], energyPerReceiver: 65000, duration: '1h',
+      expectedAmountSun: 2405000, expectedPayAddress: PAY_ADDRESS, signTransaction,
+    }), (err: unknown) => {
+      assert.ok(err instanceof EnergyPurchaseError);
+      assert.equal(err.code, 'INVALID_RESPONSE');
+      assert.equal(err.paymentRisk?.recoveredOrderId, undefined);
+      assert.equal(err.paymentRisk?.recoveredState, undefined);
+      assert.ok(!JSON.stringify(err.paymentRisk).includes('secret'));
+      assert.ok(!JSON.stringify(err.paymentRisk).includes('nope'));
+      return true;
+    });
   });
 
   it('reads public payer history with optional server pagination', async () => {
